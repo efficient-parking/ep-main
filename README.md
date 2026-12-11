@@ -6,15 +6,13 @@ The [**Efficient Parking**](https://efficient-parking.github.io) project was bor
 
 For new visitors from other cities it will be impossible to lose the car thanks to the integration of Google Maps both on the site and on the application, which allows you to get directions to return to the parking lot.
 
-Passwords are saved on the database through a latest generation one-way encryption system.
+The web backend stores salted password hashes and parking records in SQLite on the Raspberry Pi.
 
 ---
 
 ## Technical specifications
 
-To improve software sharing and portability, in recent months we have placed the focus on the development of a customized operating system (called epOS) based on Raspberry Pi OS Lite. The image is simply downloadable from the appropriate GitHub repository and once mounted on an SD card or device USB, requires only the configuration of the Wi-Fi network (via the `wpa_supplicant.conf`).
-
-However, the operating system was only tested by simulating bash scripts on GitHub Actions and previously on Travis CI (two continuous integration services used to create and test software projects hosted on GitHub and Bitbucket), while it has not yet passed the test phase in the real environment.
+The `ep.py` script contains the camera processing, SQLite storage and web API. Its `camera` and `serve` commands run as separate processes and use the same local database. The camera recognizes license plates with OpenCV and Tesseract while the API serves the signed-in user's parking details.
 
 ---
 
@@ -35,103 +33,52 @@ You can can download materials by visiting the [Release Page](../../releases).
 
 ---
 
-# epOS
+# Raspberry Pi setup
 
-This repository contains the OS which runs on the Raspberry Pi with Pi Camera.
-
-In the following is a description of what the code does, how does it work and how to run on SD Card.
-
-In this project, the OpenCV library was used to detect and recognize plaques, and the Tesseract library for reading characters. So, before proceed further, you must first install OpenCV, Tesseract and other libraries requests.
-
-Below are the commands to execute in the Raspberry Pi OS terminal:
-
-### 1. Update the Raspberry Pi
+Use Raspberry Pi OS with Picamera2 support. From this repository's directory, install the camera and API dependencies.
 
 ```sh
-sudo apt-get update
+sudo apt update
+sudo apt install --no-install-recommends python3-picamera2 python3-opencv python3-venv python3-waitress tesseract-ocr tesseract-ocr-eng
+python3 -m venv --system-site-packages ~/.local/share/efficient-parking/venv
+. ~/.local/share/efficient-parking/venv/bin/activate
+python -m pip install pytesseract
 ```
 
-### 2. Install the dependencies required for the OpenCV installation
+Run the commands as the same user. The database is created at `~/.local/share/efficient-parking/parking.sqlite3`. Set `EP_DATABASE` or pass `--db /path/to/parking.sqlite3` before the subcommand to select a different local file. Keep the database outside the website repository.
+
+Before users register, associate each plate with an email address from the parking operator's verified customer records. Users can then request their code directly on the website by entering that plate and email address. The API sends the code to the address stored on the Pi. Users finish registration with the code and a password of 12 to 128 characters. The code works once, expires after 24 hours and is replaced when a new one is issued. Requests for the same plate can send at most one code every two minutes.
 
 ```sh
-sudo apt-get install libhdf5-dev -y
-sudo apt-get install libhdf5-serial-dev –y
-sudo apt-get install libatlas-base-dev –y
-sudo apt-get install libjasper-dev -y
-sudo apt-get install libqtgui4 –y
-sudo apt-get install libqt4-test –y
+python ep.py authorize-plate AB123CD driver@example.com
 ```
 
-### 3. Install pip
+Use `python ep.py set-password AB123CD` to reset an existing account's password and revoke its sessions.
+
+Start the camera and API in separate terminals, activating the virtual environment in each.
+
+In the API terminal, configure the SMTP settings provided by your mail provider. Port 587 uses STARTTLS. Port 465 uses implicit TLS. Replace the example settings with your provider's values and enter the SMTP password when prompted.
+
+```bash
+export EP_SMTP_HOST=smtp.example.com
+export EP_SMTP_PORT=587
+export EP_SMTP_FROM=parking@example.com
+export EP_SMTP_USERNAME=parking@example.com
+read -rs -p "SMTP password: " EP_SMTP_PASSWORD
+export EP_SMTP_PASSWORD
+printf '\n'
+```
+
+Keep SMTP credentials on the Pi. Without `EP_SMTP_HOST`, login and parking remain available and the email request endpoint returns service unavailable.
 
 ```sh
-sudo apt install python3-pip
+python ep.py camera
+python ep.py serve
 ```
 
-### 4. Install OpenCV
+The camera accepts Italian plates in the `AA123AA` format. At a single shared gate, each confirmed passage alternates between entry and exit for that plate. The script suppresses repeat readings during continuous detection and shortly after a plate disappears. A missed passage can leave the next one classified incorrectly.
 
-```sh
-pip3 install opencv-contrib-python==4.1.0.25
-```
-
-### 5. Configure Debian Package (dpkg)
-
-```sh
-sudo dpkg - -configure –a
-```
-
-### 6. Install Tesseract OCR (Optical Character Recognition)
-
-```sh
-sudo apt-get install tesseract-ocr
-```
-
-### 7. Install the pytesseract library using pip
-
-```sh
-pip install pytesseract
-```
-
-### 8. Install the PYTTSX3 library using pip
-
-```sh
-pip install pyttsx3
-```
-
-### 9. Install the imutils library
-
-The imutils library is used to make processing functions easier of essential images such as translation, rotation, resizing, the skeletonization and visualization of Matplotlib images with OpenCV:
-
-```sh
-pip3 install imutils
-```
-
-### 10. Install additional Python libraries
-
-```sh
-pip3 install python-jwt
-pip3 install gcloud
-pip3 install sseclient
-pip3 install requests_toolbelt
-```
-
-### 11. Install libraries for the Firebase database
-
-```sh
-pip3 install python-firebase
-pip3 install firebase
-pip3 install firebase_admin
-```
-
-### 12. Install add-ons for Raspberry Pi
-
-```sh
-sudo apt-get install idle3
-sudo apt-get install git
-git clone https://github.com/silvanmelchior/RPi_Cam_Web_Interface.git
-cd RPi_Cam_Web_Interface
-./install.sh
-```
+The API listens on `127.0.0.1:8080`. Use a tunnel or HTTPS reverse proxy to provide a public address for the API, forwarding to that local port. Set `EP_API_BASE_URL` in the website's `assets/js/api.js` to the public HTTPS address. If you publish the site to a different hostname, start the API with `serve --origin https://your-site.example`. The API authorizes parking data using expiring sessions and only returns the current or most recent stay for the signed-in account.
 
 ---
 
